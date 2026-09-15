@@ -5,7 +5,7 @@ LLM 服务适配层 - 支持 MiniMax / Qwen 多种后端
 import requests
 import logging
 import json
-from app.config import get_llm_config, get_minimax_config, get_qwen_config, load_config
+from app.config import get_llm_config, get_minimax_config, get_qwen_config, load_config, _get_provider_nodes
 
 logger = logging.getLogger(__name__)
 
@@ -15,13 +15,14 @@ logger = logging.getLogger(__name__)
 def get_llm_backend(provider=None):
     """Factory: 根据配置返回对应的 LLM 后端，provider 可覆盖配置
     优先读 cfg['backend_type'] 决定 Backend 类（方案A: type 字段显式声明）
+    provider 节点查找通过 _get_provider_nodes()，兼容顶层/嵌套两种布局
     """
     if provider is None:
         cfg = get_llm_config()
     else:
-        # provider 指定时，直接用 provider 名查 config
+        # provider 指定时，用兼容查找（嵌套 llm.xxx 或顶层 xxx）
         all_cfg = load_config()
-        provider_node = all_cfg.get(provider, {})
+        provider_node = _get_provider_nodes().get(provider, {})
         backend_type = provider_node.get('type', 'minimax')
         base = {
             'provider': provider,
@@ -29,6 +30,10 @@ def get_llm_backend(provider=None):
             'max_tokens': all_cfg.get('llm', {}).get('max_tokens', 2048),
         }
         cfg = {**base, **provider_node}
+        # provider 节点缺失时兜底，避免 KeyError
+        cfg.setdefault('model', '')
+        cfg.setdefault('api_key', '')
+        cfg.setdefault('base_url', '')
     backend_type = cfg.get('backend_type', 'minimax')
     if backend_type == 'qwen':
         return QwenBackend(cfg)
@@ -196,13 +201,14 @@ class QwenBackend:
     """
     Qwen OpenAI 兼容接口后端
     端点: POST /v1/chat/completions
-    认证: 无需 Key
+    认证: api_key 可选 —— 配置了则带 Bearer，未配置则匿名调用（内网部署常见）
     """
 
     def __init__(self, cfg):
         self.base_url = cfg['base_url']    # http://10.40.65.220:8080/qwen3_5
         self.default_model = cfg['model']  # Qwen3.5-27B-W8A8
         self.max_tokens = cfg.get('max_tokens', 2048)
+        self.api_key = (cfg.get('api_key') or '').strip()  # 可选，部分部署需要鉴权
 
     def _post(self, payload, stream=False, timeout=300):
         base = self.base_url.rstrip('/')
@@ -210,9 +216,12 @@ class QwenBackend:
             url = f'{base}/chat/completions'
         else:
             url = f'{base}/v1/chat/completions'
+        headers = {'Content-Type': 'application/json'}
+        if self.api_key:
+            headers['Authorization'] = f'Bearer {self.api_key}'
         resp = requests.post(
             url,
-            headers={'Content-Type': 'application/json'},
+            headers=headers,
             json=payload,
             timeout=timeout,
             stream=stream,

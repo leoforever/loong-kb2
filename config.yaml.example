@@ -20,10 +20,13 @@ minimax:
   base_url: "https://api.minimaxi.com/anthropic"
   model: "MiniMax-M2.7"
 
-# Qwen LLM 配置（provider=qwen 时生效）
+# Qwen LLM 配置（provider 指定为 qwen 或任何 type=qwen 的节点时生效）
+# api_key 可选：内网部署无需鉴权可留空；需要鉴权时填 Bearer Key
 qwen:
   base_url: "http://YOUR_QWEN_SERVER:PORT/qwen3_5"
   model: "Qwen3.5-27B-W8A8"
+  api_key: ""
+  type: qwen
 
 # Dify 全局默认 API 配置（新建知识库时的默认值）
 dify:

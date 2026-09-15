@@ -43,9 +43,31 @@ def get_minimax_config():
         'model': mm.get('model', 'MiniMax-M2.7'),
     }
 
+def _get_provider_nodes():
+    """获取所有 LLM provider 节点。
+
+    兼容两种 config.yaml 布局：
+      旧: 顶层 {minimax: {...}, qwen: {...}, siliflow: {...}}，llm.provider 指向名字
+      新: llm: {provider: siliflow, minimax: {...}, qwen: {...}, siliflow: {...}}
+    统一返回 {provider名: 节点dict}。
+    """
+    cfg = load_config()
+    llm = cfg.get('llm', {})
+    nodes = {}
+    # 新布局：provider 节点嵌套在 llm 下面（dict 类型的子键，且声明了 type）
+    for k, v in llm.items():
+        if isinstance(v, dict) and v.get('type'):
+            nodes[k] = v
+    # 旧布局：顶层节点
+    for k, v in cfg.items():
+        if isinstance(v, dict) and v.get('type') and k not in nodes:
+            nodes[k] = v
+    return nodes
+
+
 def get_llm_config():
     """返回当前选定的 LLM 提供者配置
-    llm.provider 指向 config 中的 provider 配置名，配置节点里有 type 字段决定 backend 类型
+    llm.provider 指向 provider 配置名，节点里的 type 字段决定 backend 类型
     """
     cfg = load_config()
     llm = cfg.get('llm', {})
@@ -54,8 +76,7 @@ def get_llm_config():
         'provider': provider_name,
         'max_tokens': llm.get('max_tokens', 2048),
     }
-    # 用 provider 名直接查 config 里的对应节点
-    provider_cfg = cfg.get(provider_name, {})
+    provider_cfg = _get_provider_nodes().get(provider_name, {})
     backend_type = provider_cfg.get('type', 'minimax')   # type 字段声明 backend 类型
     model = provider_cfg.get('model', '')
     return {**base, 'backend_type': backend_type, 'model': model, **provider_cfg}
@@ -63,11 +84,33 @@ def get_llm_config():
 
 def get_qwen_config():
     cfg = load_config()
-    qw = cfg.get('qwen', {})
+    nodes = _get_provider_nodes()
+    qw = nodes.get('qwen') or nodes.get('siliflow') or {}
     return {
         'base_url': qw.get('base_url', 'http://10.40.65.220:8080/qwen3_5'),
         'model': qw.get('model', 'Qwen3.5-27B-W8A8'),
+        'api_key': qw.get('api_key', ''),   # 可选：配置了则 Bearer 鉴权，否则匿名
     }
+
+
+def get_llm_provider_options():
+    """动态生成 LLM provider 下拉选项，供前端使用。
+
+    扫描 config.yaml 中所有声明了 type 字段的 provider 节点（兼容顶层/嵌套两种布局），
+    返回 [(provider名, 显示标签), ...]，标签格式为 'provider名 (model名)'。
+    配置不完整的 provider（缺 model）不纳入列表。
+    """
+    nodes = _get_provider_nodes()
+    options = []
+    for name, node in nodes.items():
+        model = (node.get('model') or '').strip()
+        if not model:
+            # 未配置 model 的 provider 不可用，跳过
+            continue
+        options.append((name, f'{name} ({model})'))
+    return options
+
+
 
 
 def get_embedding_config():
