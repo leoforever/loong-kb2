@@ -1,77 +1,88 @@
 # 龙芯知识库配置文件示例
-# 请复制此文件为 config.yaml 并填写真实值
+# 复制为 config.yaml 后填入真实值（config.yaml 已被 gitignore，禁止入库）
 
-# 服务配置
+# ── 服务 ──────────────────────────────────────────────
 server:
   host: "0.0.0.0"
   port: 6001
-  # 上传文件大小限制（单位：字节，默认 16MB），建议不超过 200MB
-  max_upload_size: 16777216
+  max_upload_size: 104857600   # 100MB
 
-# LLM 配置
-# provider: 当前支持 minimax / qwen，切换只需改这一行
-llm:
-  provider: "minimax"
-  max_tokens: 2048   # 生成回答的最大 token 数
-
-# MiniMax LLM 配置（provider=minimax 时生效）
-minimax:
-  api_key: "YOUR_MINIMAX_API_KEY"
-  base_url: "https://api.minimaxi.com/anthropic"
-  model: "MiniMax-M2.7"
-
-# Qwen LLM 配置（provider 指定为 qwen 或任何 type=qwen 的节点时生效）
-# api_key 可选：内网部署无需鉴权可留空；需要鉴权时填 Bearer Key
-qwen:
-  base_url: "http://YOUR_QWEN_SERVER:PORT/qwen3_5"
-  model: "Qwen3.5-27B-W8A8"
-  api_key: ""
-  type: qwen
-
-# Dify 全局默认 API 配置（新建知识库时的默认值）
-dify:
-  api_url: "http://YOUR_DIFY_SERVER/v1"
-  api_key: "YOUR_DIFY_API_KEY"
-
-# Embedding 模型配置（用于本地 QA 知识库向量检索）
-# provider: ollama | openai | siliconflow
+# ── 嵌入模型 ──────────────────────────────────────────
+# provider 取 ollama / openai / siliconflow / llamacpp 之一，
+# ⚠ 段名必须与 provider 同名（代码按 provider 名取段，改错=检索报错）
 embedding:
-  provider: "siliconflow"
+  provider: llamacpp
+  # 本地 llama.cpp（llama-server 提供 OpenAI 兼容 /v1/embeddings，无鉴权）
+  # 服务管理脚本：/data/gguf/llama-servers.sh start|stop|restart|status
+  llamacpp:
+    base_url: "http://127.0.0.1:8123"
+    model: "qwen3-embedding-0.6b"
+    dim: 1024
+  # 云端 SiliconFlow（provider 改回 siliconflow 即切换）
+  siliconflow:
+    api_key: "YOUR_SILICONFLOW_API_KEY"
+    base_url: "https://api.siliconflow.cn"
+    model: "BAAI/bge-m3"
+  # Ollama
   ollama:
     url: "http://127.0.0.1:11434/api/embeddings"
     model: "bge-m3:latest"
+  # OpenAI 兼容网关
   openai:
     api_key: "YOUR_OPENAI_API_KEY"
     base_url: "https://api.openai.com/v1"
     model: "text-embedding-3-small"
-  siliconflow:
-    api_key: "YOUR_SILICONFLOW_API_KEY"
-    model: "BAAI/bge-m3"
-    base_url: "https://api.siliconflow.cn"
+  # ⚠ 换嵌入模型后必须重建全部 FAISS 索引——不同模型向量不同源，
+  #   旧索引配新查询不会报错、只是结果悄悄失真。
+  #   索引位置 cache/rag_data/*/faiss.index 与 cache/faiss/kb_*/index，
+  #   大库重建可能需数十分钟。
 
-# Reranker 模型配置（QA 回答前对 Dify 返回的 chunks 二次精筛）
-# provider: siliconflow | None（不启用则跳过 reranker，直接用 Dify 原排序）
+# ── 重排序模型 ────────────────────────────────────────
+# provider 取 siliconflow / ollama / llamacpp；none 或留空=不使用重排序
 reranker:
-  provider: "siliconflow"
-  score_threshold: 0.3   # rerank score 低于此值的 chunk 丢弃（调高则保留更多 chunk）
+  provider: llamacpp
+  score_threshold: 0.3   # rerank score 低于此值的 chunk 丢弃
+  llamacpp:
+    base_url: "http://127.0.0.1:8124"
+    model: "qwen3-reranker-0.6b"   # server 需以 --rerank --pooling rank 启动
   siliconflow:
     api_key: "YOUR_SILICONFLOW_API_KEY"
-    model: "BAAI/bge-reranker-v2-m3"
     base_url: "https://api.siliconflow.cn"   # 末尾不带 /v1，程序自动拼接
+    model: "BAAI/bge-reranker-v2-m3"
+  ollama:
+    base_url: "http://127.0.0.1:11434/api/rerank"
+    model: "qwen3-embedding:0.6b"
 
-# RAG-Server 配置（local_mode=true 时 RAG 逻辑嵌入 loong-kb2 进程）
+# ── LLM ───────────────────────────────────────────────
+# provider 取下面某个段名；每个段必须有 type 字段（minimax/qwen），
+# 管理页的 LLM 下拉按 type 扫描这些节点动态生成
+llm:
+  provider: "qwen-3.8"
+  max_tokens: 8192
+  minimax:
+    type: minimax
+    api_key: "YOUR_MINIMAX_API_KEY"
+    base_url: "https://api.minimaxi.com/anthropic"
+    model: "MiniMax-M3.1-Flash"
+  # 段名任意（示例为 qwen-3.8），代码按 provider 名取段；
+  # 内网网关无需鉴权时 api_key 留空
+  qwen-3.8:
+    type: qwen
+    base_url: "https://YOUR_QWEN_GATEWAY/compatible-mode/v1"
+    api_key: "YOUR_QWEN_API_KEY"
+    model: "qwen3.8-flash"
+
+# ── RAG-Server（进程内嵌） ─────────────────────────────
 rag_server:
   enabled: true
-  local_mode: true
+  port: 6001
+  local_mode: true     # true=RAG 逻辑嵌入 loong-kb2 进程，无需独立起 rag_server_runner
 
-# RAG 分段策略配置
 rag:
-  # 全文父模式（parent_child）最大文本大小，超过则拒绝写入（单位：字节，默认 2MB）
-  full_doc_max_size: 2097152
+  full_doc_max_size: 2097152   # 全文父模式单文档上限（字节，默认 2MB）
 
-# 微信 Bot（内嵌 iLink 协议）
-# enabled: false 则不启动微信连接
+# ── 微信 Bot（内嵌 iLink 协议） ─────────────────────────
 wx_bot:
-  enabled: false
-  ilink_token: ""   # 从 multi_channel_ai/weixin_token.json 读取填入，或留空用扫码绑定
+  enabled: true
+  ilink_token: ""      # 从 weixin_token.json 读取填入，或留空用扫码绑定；勿提交真实 token
   ilink_base_url: "https://ilinkai.weixin.qq.com"
