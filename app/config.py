@@ -121,6 +121,7 @@ def get_embedding_config():
         'ollama': emb.get('ollama', {'url': 'http://127.0.0.1:11434/api/embeddings', 'model': 'bge-m3:latest'}),
         'openai': emb.get('openai', {'api_key': '', 'base_url': 'https://api.openai.com/v1', 'model': 'text-embedding-3-small'}),
         'siliconflow': emb.get('siliconflow', {'api_key': '', 'model': 'BAAI/bge-m3', 'base_url': 'https://api.siliconflow.cn'}),
+        'llamacpp': emb.get('llamacpp', {'base_url': 'http://127.0.0.1:8123', 'model': 'qwen3-embedding-0.6b'}),
     }
 
 

@@ -373,7 +373,7 @@ def set_role_admin_user(role_id):
 @bp.route('/admin/kbs')
 def kbs():
     from app.models import get_all_kbs, get_all_roles, get_all_role_kb_permissions, get_kb_permissions_for_roles, get_user_roles, get_db_conn
-    from app.config import get_embedding_config
+    from app.config import get_embedding_config, get_reranker_config
     # Permission check: must be admin OR role admin OR have at least one KB with can_access
     user_id = session.get('user_id')
     if not user_id:
@@ -433,13 +433,13 @@ def kbs():
 
     # 每个 KB 的 embedding/reranking 模型信息（从 RAG-Server config 读取）
     emb_cfg = get_embedding_config()
+    rer_cfg = get_reranker_config()
     local_emb_model = None
-    if emb_cfg.get('provider') == 'siliconflow':
-        local_emb_model = emb_cfg.get('siliconflow', {}).get('model')
-    elif emb_cfg.get('provider') == 'ollama':
-        local_emb_model = emb_cfg.get('ollama', {}).get('model')
-    elif emb_cfg.get('provider') == 'openai':
-        local_emb_model = emb_cfg.get('openai', {}).get('model')
+    for _p in ('llamacpp', 'siliconflow', 'ollama', 'openai'):
+        if emb_cfg.get('provider') == _p:
+            local_emb_model = emb_cfg.get(_p, {}).get('model')
+    local_rer_model = rer_cfg.get(rer_cfg.get('provider', ''), {}).get('model') \
+        if rer_cfg.get('enabled') else None
 
     for kb in kbs:
         if kb.get('template_type') == 'qa':
@@ -447,7 +447,7 @@ def kbs():
             kb['_reranking_model'] = None
         elif kb.get('rag_dataset_id'):
             kb['_embedding_model'] = local_emb_model
-            kb['_reranking_model'] = emb_cfg.get('reranker', {}).get('siliconflow', {}).get('model', 'BAAI/bge-reranker-v2-m3')
+            kb['_reranking_model'] = local_rer_model
 
     return render_template('admin_kbs.html', kbs=kbs, roles=roles, perms=perms,
                             edit_kb_id=edit_kb_id,
@@ -457,7 +457,11 @@ def kbs():
                             editable_kb_ids=editable_kb_ids,
                             accessible_kb_ids=accessible_kb_ids,
                             manageable_kb_ids=manageable_kb_ids,
-                            embedding_config=emb_cfg)
+                            embedding_config=emb_cfg,
+                            model_info={'embedding': local_emb_model,
+                                        'embedding_provider': emb_cfg.get('provider'),
+                                        'reranker': local_rer_model,
+                                        'reranker_provider': rer_cfg.get('provider') if rer_cfg.get('enabled') else None})
 
 
 def _user_has_any_kb_manage():
@@ -914,7 +918,9 @@ def get_model_list(model_type):
         if rag_cfg.get('enabled'):
             # RAG-Server 使用固定的 embedding 模型
             models = []
-            if emb_cfg.get('provider') == 'siliconflow':
+            if emb_cfg.get('provider') == 'llamacpp':
+                models.append({'model_name': emb_cfg.get('llamacpp', {}).get('model', 'qwen3-embedding-0.6b'), 'provider': 'llamacpp', 'label': '本地 llama.cpp'})
+            elif emb_cfg.get('provider') == 'siliconflow':
                 models.append({'model_name': emb_cfg.get('siliconflow', {}).get('model', 'BAAI/bge-m3'), 'provider': 'siliconflow', 'label': 'SiliconFlow'})
             elif emb_cfg.get('provider') == 'ollama':
                 models.append({'model_name': emb_cfg.get('ollama', {}).get('model', 'bge-m3:latest'), 'provider': 'ollama', 'label': 'Ollama'})
@@ -932,7 +938,11 @@ def get_model_list(model_type):
         logger.info(f"[Model List] rerank | rer_cfg={rer_cfg}")
         if rag_cfg.get('enabled'):
             models = []
-            if rer_cfg.get('provider') == 'siliconflow':
+            if rer_cfg.get('provider') == 'llamacpp':
+                model_name = rer_cfg.get('llamacpp', {}).get('model', 'qwen3-reranker-0.6b')
+                models.append({'model_name': model_name, 'provider': 'llamacpp', 'label': '本地 llama.cpp'})
+                logger.info(f"[Model List] rerank | added llamacpp model: {model_name}")
+            elif rer_cfg.get('provider') == 'siliconflow':
                 model_name = rer_cfg.get('siliconflow', {}).get('model', 'BAAI/bge-reranker-v2-m3')
                 models.append({'model_name': model_name, 'provider': 'siliconflow', 'label': 'SiliconFlow'})
                 logger.info(f"[Model List] rerank | added siliconflow model: {model_name}")
@@ -941,6 +951,142 @@ def get_model_list(model_type):
             return jsonify({'models': models, 'default_model': None, 'default_rerank': default_rerank})
 
         return jsonify({'models': [], 'default_model': None, 'default_rerank': None})
+
+
+@bp.route('/admin/kbs/<int:kb_id>/models', methods=['GET'])
+@role_admin_or_admin_required
+def get_kb_models(kb_id):
+    """编辑面板加载当前生效的嵌入/重排序模型（来自 config.yaml 全局配置）。
+    ⚠ per-KB 独立模型覆盖尚未实现：retrieve 链路只吃全局配置，返回的即为该 KB 实际使用值。"""
+    from app.config import get_embedding_config, get_reranker_config
+    emb_cfg = get_embedding_config()
+    rer_cfg = get_reranker_config()
+
+    emb_provider = emb_cfg.get('provider')
+    emb_model = (emb_cfg.get(emb_provider, {}) or {}).get('model')
+    _LABELS = {'llamacpp': '本地 llama.cpp', 'siliconflow': 'SiliconFlow',
+               'ollama': 'Ollama', 'openai': 'OpenAI'}
+    embedding_models = ([{'provider': emb_provider, 'model': emb_model,
+                          'label': _LABELS.get(emb_provider, emb_provider)}]
+                        if emb_model else [])
+
+    rer_models = []
+    rer_provider = None
+    rer_model = None
+    if rer_cfg.get('enabled') and rer_cfg.get('provider') != 'none':
+        rer_provider = rer_cfg.get('provider')
+        rer_model = (rer_cfg.get(rer_provider, {}) or {}).get('model')
+        if rer_model:
+            rer_models = [{'provider': rer_provider, 'model': rer_model,
+                           'label': _LABELS.get(rer_provider, rer_provider)}]
+
+    return jsonify({
+        'embedding_models': embedding_models,
+        'reranking_models': rer_models,
+        'current_embedding': emb_model,
+        'current_embedding_provider': emb_provider,
+        'current_reranking': rer_model,
+        'current_reranking_provider': rer_provider,
+    })
+
+
+@bp.route('/admin/models/health', methods=['GET'])
+@role_admin_or_admin_required
+def models_health():
+    """模型健康检查：探活 + 实跑一条嵌入、一条重排，确认服务真能用。"""
+    import requests
+    from app.config import get_embedding_config, get_reranker_config
+    out = {'embedding': {}, 'reranker': {}}
+
+    ec = get_embedding_config().get(get_embedding_config().get('provider', 'llamacpp'), {})
+    ebase = (ec.get('base_url') or '').rstrip('/')
+    emodel = ec.get('model', '')
+    out['embedding']['base_url'] = ebase
+    try:
+        h = requests.get(f'{ebase}/health', timeout=5)
+        out['embedding']['ping'] = h.status_code
+        e = requests.post(f'{ebase}/v1/embeddings',
+                          json={"input": "健康检查", "model": emodel}, timeout=30)
+        e.raise_for_status()
+        vec = e.json()["data"][0]["embedding"]
+        out['embedding']['ok'] = True
+        out['embedding']['dim'] = len(vec)
+    except Exception as ex:
+        out['embedding']['ok'] = False
+        out['embedding']['error'] = f'{type(ex).__name__}: {ex}'[:200]
+
+    rcfg = get_reranker_config()
+    if rcfg.get('enabled') and rcfg.get('provider') != 'none':
+        rbase = (rcfg.get(rcfg.get('provider', 'llamacpp'), {}) or {}).get('base_url', '').rstrip('/')
+        rmodel = (rcfg.get(rcfg.get('provider', 'llamacpp'), {}) or {}).get('model', '')
+        out['reranker']['base_url'] = rbase
+        try:
+            h = requests.get(f'{rbase}/health', timeout=5)
+            out['reranker']['ping'] = h.status_code
+            r = requests.post(f'{rbase}/v1/rerank',
+                              json={"model": rmodel, "query": "测试",
+                                    "documents": ["相关文档", "无关文档"], "top_n": 2}, timeout=30)
+            r.raise_for_status()
+            res = r.json()["results"]
+            out['reranker']['ok'] = bool(res)
+            out['reranker']['top_score'] = res[0]["relevance_score"] if res else None
+        except Exception as ex:
+            out['reranker']['ok'] = False
+            out['reranker']['error'] = f'{type(ex).__name__}: {ex}'[:200]
+    else:
+        out['reranker']['skipped'] = True
+
+    all_ok = out['embedding'].get('ok') and (out['reranker'].get('ok') or out['reranker'].get('skipped'))
+    out['healthy'] = all_ok
+    return jsonify(out)
+
+
+@bp.route('/admin/models/reload', methods=['POST'])
+@role_admin_or_admin_required
+def models_reload():
+    """重载配置：① 进程内清空三层配置缓存立即生效；② 对 gunicorn master 发 SIGHUP
+    换干净 worker 兜底（gunicorn_config 已不 import app.config，fork 不再带陈旧缓存）。"""
+    import os, signal
+    refreshed = []
+    # 层1: app.config 模块级 _config 缓存
+    from app.config import reload_config as _rc
+    new_cfg = _rc()
+    refreshed.append('app.config')
+    # 层2: rag_server.core 的 CFG（import 时冻结的引用）
+    try:
+        from app.rag_server import core as _core
+        _core.CFG = new_cfg
+        refreshed.append('core.CFG')
+    except Exception:
+        pass
+    # 层3: embedding 服务的 _cached_config
+    try:
+        from app.services import embedding as _emb
+        _emb._cached_config = None
+        refreshed.append('embedding缓存')
+    except Exception:
+        pass
+
+    # SIGHUP 兜底（失败不阻断，进程内刷新已生效）
+    hup_msg = ''
+    master = os.getppid()
+    try:
+        with open(f'/proc/{master}/cmdline', 'rb') as f:
+            cmd = f.read().replace(b'\x00', b' ').decode('utf-8', 'ignore')
+    except OSError:
+        cmd = ''
+    if 'gunicorn' in cmd:
+        try:
+            os.kill(master, signal.SIGHUP)
+            hup_msg = f'，并已向 gunicorn master (pid {master}) 发 SIGHUP'
+        except OSError:
+            pass
+    else:
+        hup_msg = '（当前父进程非 gunicorn，跳过 SIGHUP，进程内刷新已生效）'
+
+    return jsonify({'ok': True,
+                    'message': f'已刷新配置缓存: {", ".join(refreshed)}{hup_msg}',
+                    'provider': new_cfg.get('embedding', {}).get('provider')})
 
 
 # ==================== Local QA KB Management ====================

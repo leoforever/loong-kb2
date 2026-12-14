@@ -56,6 +56,9 @@
             {% endif %}
             {% if is_admin %}
             <button class="btn btn-secondary" style="margin-left:8px;" onclick="downloadAllKBsZip()">📥 打包下载全部知识库</button>
+            <button class="btn btn-secondary" style="margin-left:8px;" onclick="checkModelsHealth(this)">🩺 模型健康检查</button>
+            <button class="btn btn-secondary" style="margin-left:8px;" onclick="reloadConfig(this)">♻ 重载配置</button>
+            <div id="model-ops-result" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; font-size:12px; line-height:1.7; max-width:640px;"></div>
             {% endif %}
         </div>
 
@@ -95,25 +98,19 @@
                 {% if edit_kb_id == kb.kb_id %}
                 {% if kb.template_type != 'qa' %}
                 <div id="edit-model-section-{{ kb.kb_id }}" style="margin-top:6px; background:#f8f9fa; border:1px solid #e9ecef; border-radius:6px; padding:8px 10px;">
-                    <div style="font-size:11px; color:#888; margin-bottom:6px;">嵌入/重排序模型</div>
-                    <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-                        <select id="edit-emb-{{ kb.kb_id }}" style="padding:3px 6px; border:1px solid #ccc; border-radius:4px; font-size:12px; width:160px;">
-                            <option value="">加载中…</option>
-                        </select>
-                        <select id="edit-rerank-{{ kb.kb_id }}" style="padding:3px 6px; border:1px solid #ccc; border-radius:4px; font-size:12px; width:160px;">
-                            <option value="">加载中…</option>
-                        </select>
+                    <div style="font-size:11px; color:#888; margin-bottom:6px;">嵌入/重排序模型（全局配置，只读）</div>
+                    <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; font-size:12px;">
+                        <span>嵌入：<b>{{ model_info.embedding or '未配置' }}</b>{% if model_info.embedding_provider %} <span style="color:#888;">({{ model_info.embedding_provider }})</span>{% endif %}</span>
+                        <span>重排序：<b>{{ model_info.reranker or '未启用' }}</b>{% if model_info.reranker_provider %} <span style="color:#888;">({{ model_info.reranker_provider }})</span>{% endif %}</span>
                     </div>
+                    <div style="font-size:11px; color:#aaa; margin-top:4px;">改模型请编辑服务器上的 config.yaml（llama.cpp 服务由 /data/gguf/llama-servers.sh 管理），改完点「重载配置」。</div>
                 </div>
-                <script>document.addEventListener('DOMContentLoaded', function() { loadEditModelConfig({{ kb.kb_id }}); });</script>
                 {% endif %}
                 <form method="post" action="/admin/kbs/{{ kb.kb_id }}" style="display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin-top:4px; max-width:100%;">
                     <input name="kb_name" value="{{ kb.kb_name }}" required style="padding:4px 8px; border:1px solid #ddd; border-radius:4px; font-size:13px; width:120px;">
                     <input name="description" value="{{ kb.description or '' }}" placeholder="描述" style="padding:4px 8px; border:1px solid #ddd; border-radius:4px; font-size:13px; width:200px;">
                     <input type="hidden" name="template_type" value="{{ kb.template_type }}">
-                    <input type="hidden" name="embedding_model" id="edit-emb-val-{{ kb.kb_id }}">
-                    <input type="hidden" name="reranking_model" id="edit-rerank-val-{{ kb.kb_id }}">
-                    <button type="submit" class="btn btn-primary" style="padding:4px 12px; font-size:12px; flex-shrink:0;" onclick="document.getElementById('edit-emb-val-{{ kb.kb_id }}').value=document.getElementById('edit-emb-{{ kb.kb_id }}').value; document.getElementById('edit-rerank-val-{{ kb.kb_id }}').value=document.getElementById('edit-rerank-{{ kb.kb_id }}').value;">保存</button>
+                    <button type="submit" class="btn btn-primary" style="padding:4px 12px; font-size:12px; flex-shrink:0;">保存</button>
                     <a href="/admin/kbs" class="btn btn-secondary" style="padding:4px 12px; font-size:12px; flex-shrink:0;">取消</a>
                 </form>
                 {% else %}
@@ -210,26 +207,14 @@
             </div>
             <div id="tmpl-error" style="color:#c5221f;font-size:13px;margin-bottom:8px;display:none;">请选择一个模板</div>
 
-            <!-- 模型选择区域 -->
+            <!-- 模型配置区域（全局只读） -->
             <div id="model-config-section" style="margin-top:16px; padding:12px; background:#f8f9fa; border-radius:8px; border:1px solid #e9ecef;">
-                <div style="font-size:13px; font-weight:500; color:#495057; margin-bottom:10px;">模型配置（可选）</div>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                    <div class="form-group" style="margin-bottom:0;">
-                        <label style="font-size:12px; color:#666;">嵌入模型（Embedding）</label>
-                        <select id="embedding-model-select" name="embedding_model" style="width:100%; padding:5px 8px; border:1px solid #ddd; border-radius:6px; font-size:13px;">
-                            <option value="auto">加载中…</option>
-                        </select>
-                        <div id="embedding-model-loading" style="font-size:11px; color:#999; margin-top:2px;"></div>
-                    </div>
-                    <div class="form-group" style="margin-bottom:0;">
-                        <label style="font-size:12px; color:#666;">Rerank 模型（可选）</label>
-                        <select id="reranking-model-select" name="reranking_model" style="width:100%; padding:5px 8px; border:1px solid #ddd; border-radius:6px; font-size:13px;">
-                            <option value="auto">加载中…</option>
-                        </select>
-                        <div id="reranking-model-loading" style="font-size:11px; color:#999; margin-top:2px;"></div>
-                    </div>
+                <div style="font-size:13px; font-weight:500; color:#495057; margin-bottom:10px;">模型配置（全局，只读）</div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:13px;">
+                    <div><span style="font-size:12px; color:#666;">嵌入模型（Embedding）</span><br><b>{{ model_info.embedding or '未配置' }}</b></div>
+                    <div><span style="font-size:12px; color:#666;">Rerank 模型</span><br><b>{{ model_info.reranker or '未启用' }}</b></div>
                 </div>
-                <div style="font-size:11px; color:#aaa; margin-top:6px;">留空则使用 RAG-Server 默认配置。</div>
+                <div style="font-size:11px; color:#aaa; margin-top:6px;">所有知识库统一使用全局配置；换模型请编辑 config.yaml 后点「重载配置」。</div>
             </div>
 
             <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:20px;">
@@ -650,8 +635,6 @@ function showCreateKB() {
     // 清除错误提示
     var err = document.getElementById('tmpl-error');
     if (err) err.style.display = 'none';
-    // 加载模型列表
-    loadModelLists();
 }
 function validateCreateKB() {
     var selected = document.querySelector('input[name="template_id"]:checked');
@@ -694,59 +677,6 @@ function selectTmpl(id) {
     }
 }
 
-function loadModelLists() {
-    // 加载 embedding 模型
-    fetch('/admin/kbs/models/text-embedding')
-        .then(r => r.json())
-        .then(data => {
-            const sel = document.getElementById('embedding-model-select');
-            const loading = document.getElementById('embedding-model-loading');
-            if (data.error) {
-                sel.innerHTML = '<option value="">加载失败</option>';
-                loading.textContent = data.error;
-            } else {
-                const label = data.default_model ? '使用默认值（' + data.default_model + '）' : '使用默认值';
-                sel.innerHTML = '<option value="">' + label + '</option>';
-                data.models.forEach(m => {
-                    const opt = document.createElement('option');
-                    opt.value = m.provider + '/' + m.model;
-                    opt.textContent = m.label + ' (' + m.model + ')';
-                    sel.appendChild(opt);
-                });
-                loading.textContent = data.models.length + ' 个模型可用';
-            }
-        })
-        .catch(e => {
-            document.getElementById('embedding-model-select').innerHTML = '<option value="">加载失败</option>';
-            document.getElementById('embedding-model-loading').textContent = e.message;
-        });
-
-    // 加载 reranking 模型
-    fetch('/admin/kbs/models/rerank')
-        .then(r => r.json())
-        .then(data => {
-            const sel = document.getElementById('reranking-model-select');
-            const loading = document.getElementById('reranking-model-loading');
-            if (data.error) {
-                sel.innerHTML = '<option value="">加载失败</option>';
-                loading.textContent = data.error;
-            } else {
-                const label = data.default_rerank ? '使用默认值（' + data.default_rerank + '）' : '使用默认值';
-                sel.innerHTML = '<option value="">' + label + '</option>';
-                data.models.forEach(m => {
-                    const opt = document.createElement('option');
-                    opt.value = m.provider + '/' + m.model;
-                    opt.textContent = m.label + ' (' + m.model + ')';
-                    sel.appendChild(opt);
-                });
-                loading.textContent = data.models.length + ' 个模型可用';
-            }
-        })
-        .catch(e => {
-            document.getElementById('reranking-model-select').innerHTML = '<option value="">加载失败</option>';
-            document.getElementById('reranking-model-loading').textContent = e.message;
-        });
-}
 function deleteKB(kbId, kbName) {
     if (!confirm(`确认删除知识库「${kbName}」？`)) return;
     showLoading('正在删除知识库...');
@@ -1246,71 +1176,45 @@ function downloadQAExport(kbId, kbName) {
     window.location.href = `/admin/kbs/${kbId}/qa/export`;
 }
 
-function loadEditModelConfig(kbId) {
-    fetch(`/admin/kbs/${kbId}/models`)
-        .then(r => r.json())
-        .then(data => {
-            if (data.error) {
-                document.getElementById('edit-emb-' + kbId).innerHTML = '<option value="">加载失败</option>';
-                document.getElementById('edit-rerank-' + kbId).innerHTML = '<option value="">加载失败</option>';
-                return;
-            }
-            // Embedding select
-            const embSel = document.getElementById('edit-emb-' + kbId);
-            embSel.innerHTML = '<option value="">使用当前配置</option>';
-            data.embedding_models.forEach(m => {
-                const opt = document.createElement('option');
-                opt.value = m.provider + '/' + m.model;
-                opt.textContent = m.label + ' (' + m.model + ')';
-                if (m.model === data.current_embedding && m.provider === data.current_embedding_provider) opt.selected = true;
-                embSel.appendChild(opt);
-            });
-            // Reranking select
-            const rerSel = document.getElementById('edit-rerank-' + kbId);
-            rerSel.innerHTML = '<option value="">不使用重排序</option>';
-            data.reranking_models.forEach(m => {
-                const opt = document.createElement('option');
-                opt.value = m.provider + '/' + m.model;
-                opt.textContent = m.label + ' (' + m.model + ')';
-                if (m.model === data.current_reranking && m.provider === data.current_reranking_provider) opt.selected = true;
-                rerSel.appendChild(opt);
-            });
-        })
-        .catch(() => {
-            document.getElementById('edit-emb-' + kbId).innerHTML = '<option value="">加载失败</option>';
-            document.getElementById('edit-rerank-' + kbId).innerHTML = '<option value="">加载失败</option>';
-        });
+function _opsBox() {
+    const box = document.getElementById('model-ops-result');
+    box.style.display = 'block';
+    return box;
 }
-
-function saveKBRerankModel(kbId) {
-    const embSel = document.getElementById('edit-emb-' + kbId);
-    const rerSel = document.getElementById('edit-rerank-' + kbId);
-    const msg = document.getElementById('edit-model-msg-' + kbId);
-    const btn = event.target;
-    btn.disabled = true;
-    btn.textContent = '保存中…';
-    msg.textContent = '';
-    fetch(`/admin/kbs/${kbId}/models`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-            embedding_model: embSel.value,
-            reranking_model: rerSel.value,
-        })
-    })
+function checkModelsHealth(btn) {
+    const box = _opsBox();
+    btn.disabled = true; const old = btn.textContent; btn.textContent = '检查中…';
+    box.style.background = '#f1f3f5'; box.style.color = '#555';
+    box.innerHTML = '正在探活并实跑嵌入/重排各一条，请稍候…';
+    fetch('/admin/models/health')
         .then(r => r.json())
-        .then(data => {
-            if (data.error) {
-                msg.style.color = '#c00';
-                msg.textContent = '保存失败';
-            } else {
-                msg.style.color = '#1e7e34';
-                msg.textContent = '已保存';
-                setTimeout(() => { msg.textContent = ''; }, 3000);
-            }
+        .then(d => {
+            const e = d.embedding || {}, r = d.reranker || {};
+            let html = '';
+            html += (e.ok ? '✅' : '❌') + ' 嵌入 ' + (e.base_url || '-') + (e.ok ? ('（dim=' + e.dim + '）') : ('：' + (e.error || '失败')));
+            html += '<br>';
+            if (r.skipped) html += '⚪ 重排序：未启用';
+            else html += (r.ok ? '✅' : '❌') + ' 重排序 ' + (r.base_url || '-') + (r.ok ? ('（top_score=' + (r.top_score != null ? r.top_score.toFixed(3) : '-') + '）') : ('：' + (r.error || '失败')));
+            box.style.background = d.healthy ? '#e6f4ea' : '#fde8e8';
+            box.style.color = d.healthy ? '#1e7e34' : '#c00';
+            box.innerHTML = '<b>模型健康检查</b>　' + (d.healthy ? '全部正常' : '存在异常（服务未起？改过 config 后可点「重载配置」）') + '<hr style="border:none;border-top:1px solid rgba(0,0,0,.1);margin:6px 0;">' + html;
         })
-        .catch(() => { msg.style.color = '#c00'; msg.textContent = '请求失败'; })
-        .finally(() => { btn.disabled = false; btn.textContent = '保存模型'; });
+        .catch(err => { box.style.background = '#fde8e8'; box.style.color = '#c00'; box.textContent = '请求失败: ' + err.message; })
+        .finally(() => { btn.disabled = false; btn.textContent = old; });
+}
+function reloadConfig(btn) {
+    if (!confirm('向 gunicorn 发送 SIGHUP 平滑重启 worker，使 config.yaml 最新内容生效？\n服务不中断，正在处理中的请求会完成。')) return;
+    const box = _opsBox();
+    btn.disabled = true; const old = btn.textContent; btn.textContent = '重载中…';
+    fetch('/admin/models/reload', { method: 'POST' })
+        .then(r => r.json())
+        .then(d => {
+            box.style.background = d.ok ? '#e6f4ea' : '#fde8e8';
+            box.style.color = d.ok ? '#1e7e34' : '#c00';
+            box.textContent = d.ok ? ('✅ ' + d.message + '（约 5 秒后可用健康检查验证）') : ('❌ ' + (d.error || '未知错误'));
+        })
+        .catch(err => { box.style.background = '#fde8e8'; box.style.color = '#c00'; box.textContent = '请求失败: ' + err.message; })
+        .finally(() => { btn.disabled = false; btn.textContent = old; });
 }
 </script>
 

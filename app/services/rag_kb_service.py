@@ -316,11 +316,11 @@ class RAGServerKBService:
                     import faiss, numpy as np
                     if remaining:
                         try:
-                            ec = _core.CFG.get("embedding", {}).get("siliconflow", {})
+                            ec = _core._active_emb_cfg()
                             emb = _core.SiliconFlowEmbedding(
-                                api_key=ec.get("api_key", ""),
-                                model=ec.get("model", "BAAI/bge-m3"),
-                                base_url=ec.get("base_url", "https://api.siliconflow.cn"),
+                                api_key=ec["api_key"],
+                                model=ec["model"],
+                                base_url=ec["base_url"],
                                 dim=1024,
                             )
                             texts = [c.get("content", "") for c in remaining]

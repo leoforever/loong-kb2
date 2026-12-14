@@ -210,6 +210,32 @@ class FlatSplitter:
 # ─────────────────────────────────────────────────────────────────
 #  Embedding（SiliconFlow）
 # ─────────────────────────────────────────────────────────────────
+def _active_emb_cfg(dim_fallback: int = 1024) -> dict:
+    """按 embedding.provider 取当前生效的嵌入配置段（siliconflow/llamacpp/...）。
+    统一出口，避免各处硬编码 .get('siliconflow')。返回 SiliconFlowEmbedding 可直接用的字段。"""
+    emb = CFG.get("embedding", {})
+    provider = emb.get("provider", "siliconflow")
+    seg = emb.get(provider, {}) or emb.get("siliconflow", {})
+    return {
+        "api_key": seg.get("api_key", "local" if provider == "llamacpp" else ""),
+        "model": seg.get("model", "BAAI/bge-m3"),
+        "base_url": seg.get("base_url", "https://api.siliconflow.cn"),
+        "dim": int(seg.get("dim", dim_fallback)),
+    }
+
+
+def _active_rer_cfg() -> dict:
+    """按 reranker.provider 取当前生效的重排序配置段。"""
+    rer = CFG.get("reranker", {})
+    provider = rer.get("provider", "siliconflow")
+    seg = rer.get(provider, {}) or rer.get("siliconflow", {})
+    return {
+        "api_key": seg.get("api_key", "local" if provider == "llamacpp" else ""),
+        "model": seg.get("model", "BAAI/bge-reranker-v2-m3"),
+        "base_url": seg.get("base_url", "https://api.siliconflow.cn"),
+    }
+
+
 class SiliconFlowEmbedding:
     def __init__(self, api_key: str, model: str = "BAAI/bge-m3",
                  base_url: str = "https://api.siliconflow.cn", dim: int = 1024):
@@ -595,12 +621,12 @@ def upsert_document(dataset_id: str, text: str, filename: str,
         texts_to_embed = child_texts
 
     # 嵌入
-    ec = CFG.get("embedding", {}).get("siliconflow", {})
+    ec = _active_emb_cfg()
     emb = SiliconFlowEmbedding(
-        api_key=ec.get("api_key", ""),
-        model=ec.get("model", "BAAI/bge-m3"),
-        base_url=ec.get("base_url", "https://api.siliconflow.cn"),
-        dim=ec.get("dim", 1024),
+        api_key=ec["api_key"],
+        model=ec["model"],
+        base_url=ec["base_url"],
+        dim=ec["dim"],
     )
     vecs = emb.embed(texts_to_embed)
 
@@ -635,12 +661,12 @@ def retrieve(dataset_id: str, query: str, top_k: int = 8,
     - 全文父模式（parent_child, parent_content=整篇原文）：命中后返回整篇原文
     - 父子分段‑段落模式（paragraph, parent_content=父段落原文）：命中后返回父段落原文
     """
-    ec = CFG.get("embedding", {}).get("siliconflow", {})
+    ec = _active_emb_cfg()
     emb = SiliconFlowEmbedding(
-        api_key=ec.get("api_key", ""),
-        model=ec.get("model", "BAAI/bge-m3"),
-        base_url=ec.get("base_url", "https://api.siliconflow.cn"),
-        dim=ec.get("dim", 1024),
+        api_key=ec["api_key"],
+        model=ec["model"],
+        base_url=ec["base_url"],
+        dim=ec["dim"],
     )
 
     index_path = _kb_index_file(dataset_id)
@@ -725,11 +751,11 @@ def retrieve(dataset_id: str, query: str, top_k: int = 8,
     if rerank and child_results:
         rc = CFG.get("reranker", {})
         if rc.get("provider") != "none":
-            rk = rc.get("siliconflow", {})
+            rk = _active_rer_cfg()
             reranker = SiliconFlowReranker(
-                api_key=rk.get("api_key", ""),
-                model=rk.get("model", "BAAI/bge-reranker-v2-m3"),
-                base_url=rk.get("base_url", "https://api.siliconflow.cn"),
+                api_key=rk["api_key"],
+                model=rk["model"],
+                base_url=rk["base_url"],
             )
             texts = [r["content"] for r in child_results]
             reranked = reranker.rerank(query, texts, top_n=rerank_top_k)

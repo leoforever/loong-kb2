@@ -102,11 +102,11 @@ def delete_document(dataset_id, doc_id):
             dim = index.d
             new_index = faiss.IndexFlatL2(dim)
             # 重新嵌入剩余文档内容
-            ec = CFG.get("embedding", {}).get("siliconflow", {})
+            ec = _core._active_emb_cfg(dim_fallback=dim)
             emb = _core.SiliconFlowEmbedding(
-                api_key=ec.get("api_key", ""),
-                model=ec.get("model", "BAAI/bge-m3"),
-                base_url=ec.get("base_url", "https://api.siliconflow.cn"),
+                api_key=ec["api_key"],
+                model=ec["model"],
+                base_url=ec["base_url"],
                 dim=dim,
             )
             texts = [c.get("content", "") for c in remaining]

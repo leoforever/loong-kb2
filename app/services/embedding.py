@@ -1,6 +1,7 @@
 """
 向量嵌入服务
-支持多 provider: ollama, openai, siliconflow
+支持多 provider: ollama, openai, siliconflow, llamacpp
+（llamacpp = 本地 llama-server，走 OpenAI 兼容 /v1/embeddings，匿名鉴权）
 """
 import requests
 import logging
@@ -32,8 +33,19 @@ def embed_text(text: str):
         return _embed_openai(text, cfg['openai'])
     elif provider == 'siliconflow':
         return _embed_siliconflow(text, cfg['siliconflow'])
+    elif provider == 'llamacpp':
+        return _embed_llamacpp(text, cfg['llamacpp'])
     else:
         raise ValueError(f"Unknown embedding provider: {provider}")
+
+
+def _embed_llamacpp(text: str, cfg: dict) -> list[float]:
+    """本地 llama-server 嵌入（OpenAI 兼容协议，无鉴权）"""
+    base = cfg['base_url'].rstrip('/')
+    url = f'{base}/embeddings' if base.endswith('/v1') else f'{base}/v1/embeddings'
+    resp = requests.post(url, json={"input": text, "model": cfg.get('model', '')}, timeout=60)
+    resp.raise_for_status()
+    return resp.json()["data"][0]["embedding"]
 
 
 def _embed_ollama(text: str, cfg: dict) -> list[float]:
